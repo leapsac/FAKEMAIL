@@ -1,0 +1,6 @@
+{
+  "name": "Gmail Desktop UI Demo",
+  "description": "High-fidelity interactive recreation of the Gmail desktop interface with conversation view, inbox list, search, labels, compose, and local persistence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
