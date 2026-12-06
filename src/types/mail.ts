@@ -96,6 +96,9 @@ export interface EmailThread {
   hasAttachments?: boolean;
   isPurchase?: boolean;
   isSharedDualThread?: boolean;
+  inboxFor?: ParticipantId[];
+  sentFor?: ParticipantId[];
+  unreadFor?: ParticipantId[];
   dateLabel: string;
   sortOrder: number;
   messages: MailMessage[];

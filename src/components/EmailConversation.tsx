@@ -107,12 +107,23 @@ export const EmailConversation: React.FC<EmailConversationProps> = ({
     setManualTimeText('');
   }, [thread.id, thread.messages.length, isSharedThread]);
 
-  // Keep inline reply recipient synced cleanly if the user switches profiles while reply box is open on shared thread
+  // Keep inline reply recipient synced cleanly if the user switches profiles while reply box is open on a dual-profile thread
   useEffect(() => {
-    if (composerMode === 'reply' && isSharedThread) {
+    if (
+      composerMode === 'reply' &&
+      (isSharedThread ||
+        replyTo.trim().toLowerCase() === activeProfile.email.toLowerCase())
+    ) {
       setReplyTo(otherProfile.email);
     }
-  }, [activeProfile.id, otherProfile.email, composerMode, isSharedThread]);
+  }, [
+    activeProfile.id,
+    activeProfile.email,
+    otherProfile.email,
+    composerMode,
+    isSharedThread,
+    replyTo,
+  ]);
 
   const toggleMessage = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));

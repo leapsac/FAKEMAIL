@@ -14,6 +14,65 @@ export interface ThreadFilterCriteria {
   inboxCategory: InboxCategory;
   searchQuery: string;
   advancedFilters?: AdvancedSearchFilters;
+  activeProfileId?: ParticipantId;
+}
+
+export function isThreadUnreadForProfile(
+  thread: EmailThread,
+  activeProfileId?: ParticipantId
+): boolean {
+  if (Array.isArray(thread.unreadFor)) {
+    if (!activeProfileId) return thread.unreadFor.length > 0;
+    return thread.unreadFor.includes(activeProfileId);
+  }
+  return thread.isUnread;
+}
+
+export function isThreadInInboxForProfile(
+  thread: EmailThread,
+  activeProfileId?: ParticipantId
+): boolean {
+  if (
+    thread.folder === 'trash' ||
+    thread.folder === 'spam' ||
+    thread.folder === 'snoozed' ||
+    (thread.folder as string) === 'all_mail'
+  ) {
+    return false;
+  }
+  if (Array.isArray(thread.inboxFor)) {
+    if (!activeProfileId) return thread.inboxFor.length > 0;
+    return thread.inboxFor.includes(activeProfileId);
+  }
+  return thread.folder === 'inbox';
+}
+
+export function isThreadInSentForProfile(
+  thread: EmailThread,
+  activeProfileId?: ParticipantId
+): boolean {
+  if (thread.folder === 'trash' || thread.folder === 'spam') {
+    return false;
+  }
+  if (Array.isArray(thread.sentFor)) {
+    if (!activeProfileId) return thread.sentFor.length > 0;
+    return thread.sentFor.includes(activeProfileId);
+  }
+  return thread.folder === 'sent';
+}
+
+export function isThreadVisibleToProfile(
+  thread: EmailThread,
+  activeProfileId?: ParticipantId
+): boolean {
+  if (!activeProfileId) return true;
+  if (!Array.isArray(thread.inboxFor) && !Array.isArray(thread.sentFor)) {
+    return true;
+  }
+  return (
+    (thread.inboxFor?.includes(activeProfileId) ?? false) ||
+    (thread.sentFor?.includes(activeProfileId) ?? false)
+  );
 }
 
 export function matchesAdvancedFilters(
@@ -83,6 +142,9 @@ export function filterThreads(
     .filter((thread) => {
       // Search overrides folder/category scoping (except trash/spam unless explicitly there)
       if (query || hasAdvanced) {
+        if (!isThreadVisibleToProfile(thread, criteria.activeProfileId)) {
+          return false;
+        }
         if (thread.folder === 'trash' || thread.folder === 'spam') {
           if (criteria.folder !== thread.folder) return false;
         }
@@ -107,6 +169,9 @@ export function filterThreads(
 
       if (criteria.activeLabel) {
         if (thread.folder === 'trash' || thread.folder === 'spam') return false;
+        if (!isThreadVisibleToProfile(thread, criteria.activeProfileId)) {
+          return false;
+        }
         return thread.labels.some(
           (l) => l.toLowerCase() === criteria.activeLabel!.toLowerCase()
         );
@@ -115,19 +180,23 @@ export function filterThreads(
       switch (criteria.folder) {
         case 'inbox':
           return (
-            thread.folder === 'inbox' &&
+            isThreadInInboxForProfile(thread, criteria.activeProfileId) &&
             (thread.category ?? 'primary') === criteria.inboxCategory
           );
         case 'starred':
           return (
             thread.isStarred &&
             thread.folder !== 'trash' &&
-            thread.folder !== 'spam'
+            thread.folder !== 'spam' &&
+            isThreadVisibleToProfile(thread, criteria.activeProfileId)
           );
         case 'snoozed':
-          return thread.folder === 'snoozed' || Boolean(thread.isSnoozed);
+          return (
+            (thread.folder === 'snoozed' || Boolean(thread.isSnoozed)) &&
+            isThreadVisibleToProfile(thread, criteria.activeProfileId)
+          );
         case 'sent':
-          return thread.folder === 'sent';
+          return isThreadInSentForProfile(thread, criteria.activeProfileId);
         case 'drafts':
           return thread.folder === 'drafts';
         case 'mycrm':
@@ -137,7 +206,11 @@ export function filterThreads(
         case 'purchases':
           return Boolean(thread.isPurchase) && thread.folder !== 'trash';
         case 'all_mail':
-          return thread.folder !== 'trash' && thread.folder !== 'spam';
+          return (
+            thread.folder !== 'trash' &&
+            thread.folder !== 'spam' &&
+            isThreadVisibleToProfile(thread, criteria.activeProfileId)
+          );
         case 'spam':
           return thread.folder === 'spam';
         case 'trash':
@@ -162,7 +235,10 @@ export interface FolderCounts {
   socialUnread: number;
 }
 
-export function computeFolderCounts(threads: EmailThread[]): FolderCounts {
+export function computeFolderCounts(
+  threads: EmailThread[],
+  activeProfileId?: ParticipantId
+): FolderCounts {
   let inboxUnread = 0;
   let starredCount = 0;
   let snoozedCount = 0;
@@ -175,17 +251,29 @@ export function computeFolderCounts(threads: EmailThread[]): FolderCounts {
   let socialUnread = 0;
 
   for (const t of threads) {
-    if (t.folder === 'inbox' && t.isUnread) {
+    if (
+      isThreadInInboxForProfile(t, activeProfileId) &&
+      isThreadUnreadForProfile(t, activeProfileId)
+    ) {
       inboxUnread += 1;
       const cat = t.category ?? 'primary';
       if (cat === 'primary') primaryUnread += 1;
       if (cat === 'promotions') promotionsUnread += 1;
       if (cat === 'social') socialUnread += 1;
     }
-    if (t.isStarred && t.folder !== 'trash' && t.folder !== 'spam') {
+    if (
+      t.isStarred &&
+      t.folder !== 'trash' &&
+      t.folder !== 'spam' &&
+      isThreadVisibleToProfile(t, activeProfileId)
+    ) {
       starredCount += 1;
     }
-    if ((t.folder === 'snoozed' || t.isSnoozed) && t.folder !== 'trash') {
+    if (
+      (t.folder === 'snoozed' || t.isSnoozed) &&
+      t.folder !== 'trash' &&
+      isThreadVisibleToProfile(t, activeProfileId)
+    ) {
       snoozedCount += 1;
     }
     if (t.folder === 'drafts') {
@@ -228,10 +316,24 @@ export function toggleThreadStar(
 export function setThreadsReadState(
   threads: EmailThread[],
   threadIds: string[],
-  isUnread: boolean
+  isUnread: boolean,
+  activeProfileId?: ParticipantId
 ): EmailThread[] {
   const idSet = new Set(threadIds);
-  return threads.map((t) => (idSet.has(t.id) ? { ...t, isUnread } : t));
+  return threads.map((t) => {
+    if (!idSet.has(t.id)) return t;
+    if (Array.isArray(t.unreadFor) && activeProfileId) {
+      const nextUnreadFor = isUnread
+        ? Array.from(new Set([...t.unreadFor, activeProfileId]))
+        : t.unreadFor.filter((pid) => pid !== activeProfileId);
+      return {
+        ...t,
+        unreadFor: nextUnreadFor,
+        isUnread: nextUnreadFor.length > 0,
+      };
+    }
+    return { ...t, isUnread };
+  });
 }
 
 export function archiveThreads(
@@ -253,7 +355,8 @@ export function archiveThreads(
 export function moveThreadsToFolder(
   threads: EmailThread[],
   threadIds: string[],
-  targetFolder: 'inbox' | 'spam' | 'trash' | 'snoozed'
+  targetFolder: 'inbox' | 'spam' | 'trash' | 'snoozed',
+  activeProfileId?: ParticipantId
 ): EmailThread[] {
   const idSet = new Set(threadIds);
   return threads.map((t) => {
@@ -262,11 +365,16 @@ export function moveThreadsToFolder(
       targetFolder === 'inbox'
         ? Array.from(new Set(['Inbox', ...t.labels]))
         : t.labels.filter((l) => l !== 'Inbox');
+    const nextInboxFor =
+      targetFolder === 'inbox' && Array.isArray(t.inboxFor) && activeProfileId
+        ? Array.from(new Set([...t.inboxFor, activeProfileId]))
+        : t.inboxFor;
     return {
       ...t,
       folder: targetFolder,
       isSnoozed: targetFolder === 'snoozed',
       labels: nextLabels,
+      ...(nextInboxFor ? { inboxFor: nextInboxFor } : {}),
     };
   });
 }
@@ -316,12 +424,50 @@ export function appendReplyToThread(
   return threads.map((t) => {
     if (t.id !== threadId) return t;
     const snippet = message.bodyParagraphs.join(' ').slice(0, 115);
+    const hasPerProfileRouting =
+      Array.isArray(t.inboxFor) || Array.isArray(t.sentFor);
+
+    if (!hasPerProfileRouting) {
+      return {
+        ...t,
+        snippet,
+        dateLabel: dateLabel ?? message.shortTime ?? 'Just now',
+        sortOrder: maxOrder + 1,
+        isUnread: false,
+        messages: [...t.messages, message],
+      };
+    }
+
+    const nextSentFor = message.senderProfileId
+      ? Array.from(new Set([...(t.sentFor ?? []), message.senderProfileId]))
+      : t.sentFor ?? [];
+    const nextInboxFor = message.recipientProfileId
+      ? Array.from(new Set([...(t.inboxFor ?? []), message.recipientProfileId]))
+      : t.inboxFor ?? [];
+    const baseUnread = (t.unreadFor ?? []).filter(
+      (pid) => pid !== message.senderProfileId
+    );
+    const nextUnreadFor = message.recipientProfileId
+      ? Array.from(new Set([...baseUnread, message.recipientProfileId]))
+      : baseUnread;
+    const nextFolder =
+      nextInboxFor.length > 0 && t.folder === 'sent' ? 'inbox' : t.folder;
+    const nextLabels =
+      nextFolder === 'inbox' && !t.labels.some((l) => l.toLowerCase() === 'inbox')
+        ? ['Inbox', ...t.labels]
+        : t.labels;
+
     return {
       ...t,
+      folder: nextFolder,
+      labels: nextLabels,
       snippet,
       dateLabel: dateLabel ?? message.shortTime ?? 'Just now',
       sortOrder: maxOrder + 1,
-      isUnread: false,
+      isUnread: nextUnreadFor.length > 0,
+      sentFor: nextSentFor,
+      inboxFor: nextInboxFor,
+      unreadFor: nextUnreadFor,
       messages: [...t.messages, message],
     };
   });
@@ -363,6 +509,164 @@ export function updateMessageTimestamp(
   });
 }
 
+let uniqueIdCounter = 0;
+
+function generateUniqueId(prefix: string, existingIds?: Set<string>): string {
+  let candidate = '';
+  do {
+    uniqueIdCounter += 1;
+    candidate = `${prefix}-${Date.now()}-${uniqueIdCounter}-${Math.random()
+      .toString(36)
+      .slice(2, 6)}`;
+  } while (existingIds && existingIds.has(candidate));
+  return candidate;
+}
+
+function normalizeRecipientTokens(rawRecipients: string): string[] {
+  return rawRecipients
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .flatMap((entry) => {
+      const bracketMatch = entry.match(/<([^>]+)>/);
+      const tokens = [entry.toLowerCase()];
+      if (bracketMatch?.[1]) {
+        tokens.push(bracketMatch[1].trim().toLowerCase());
+      }
+      return tokens;
+    });
+}
+
+export function resolveRecipientProfileIds(
+  rawRecipients: string,
+  profiles: Record<ParticipantId, ParticipantProfile>
+): ParticipantId[] {
+  const tokens = normalizeRecipientTokens(rawRecipients);
+  const matched: ParticipantId[] = [];
+  (['sunny', 'john'] as const).forEach((pid) => {
+    const profile = profiles[pid];
+    const emailLower = profile.email.trim().toLowerCase();
+    const nameLower = profile.name.trim().toLowerCase();
+    if (tokens.includes(emailLower) || tokens.includes(nameLower)) {
+      matched.push(pid);
+    }
+  });
+  return matched;
+}
+
+export function createComposedThread(
+  threads: EmailThread[],
+  params: {
+    to: string;
+    cc?: string;
+    bcc?: string;
+    subject: string;
+    body: string;
+    activeProfileId: ParticipantId;
+    profiles: Record<ParticipantId, ParticipantProfile>;
+    timestamp?: string;
+    shortTime?: string;
+    dateLabel?: string;
+    customIso?: string;
+    manualTimestampOverride?: string;
+  }
+): EmailThread {
+  const existingIds = new Set(threads.map((t) => t.id));
+  const maxOrder = threads.reduce((m, t) => Math.max(m, t.sortOrder), 100);
+  const sender = params.profiles[params.activeProfileId];
+
+  const paragraphs = params.body
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const safeParagraphs =
+    paragraphs.length > 0 ? paragraphs : [params.body.trim() || '(no body)'];
+
+  const rawToList = params.to
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const ccList = (params.cc ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const recipientProfileIds = resolveRecipientProfileIds(
+    [params.to, params.cc ?? '', params.bcc ?? ''].filter(Boolean).join(','),
+    params.profiles
+  );
+
+  const otherProfileId: ParticipantId =
+    params.activeProfileId === 'sunny' ? 'john' : 'sunny';
+  const primaryRecipientProfileId: ParticipantId | undefined =
+    recipientProfileIds.includes(otherProfileId)
+      ? otherProfileId
+      : recipientProfileIds[0];
+  const primaryRecipientProfile = primaryRecipientProfileId
+    ? params.profiles[primaryRecipientProfileId]
+    : undefined;
+
+  const resolvedToEmails = rawToList.map((entry) => {
+    const tokens = normalizeRecipientTokens(entry);
+    for (const pid of ['sunny', 'john'] as const) {
+      const p = params.profiles[pid];
+      if (
+        tokens.includes(p.email.trim().toLowerCase()) ||
+        tokens.includes(p.name.trim().toLowerCase())
+      ) {
+        return p.email;
+      }
+    }
+    return entry;
+  });
+
+  const toEmails =
+    resolvedToEmails.length > 0 ? resolvedToEmails : ['recipient@example.com'];
+
+  const recipientSummary = primaryRecipientProfile
+    ? `to ${primaryRecipientProfile.name.split(' ')[0]}`
+    : `to ${toEmails.join(', ')}`;
+
+  const threadId = generateUniqueId('thread-compose', existingIds);
+  const messageId = generateUniqueId('msg-compose');
+  const hasInboxRecipient = recipientProfileIds.length > 0;
+
+  return {
+    id: threadId,
+    subject: params.subject.trim() || '(no subject)',
+    snippet: safeParagraphs.join(' ').slice(0, 115),
+    folder: hasInboxRecipient ? 'inbox' : 'sent',
+    category: 'primary',
+    labels: hasInboxRecipient ? ['Inbox'] : [],
+    isUnread: hasInboxRecipient,
+    isStarred: false,
+    sentFor: [params.activeProfileId],
+    inboxFor: recipientProfileIds,
+    unreadFor: recipientProfileIds,
+    dateLabel: params.dateLabel ?? 'Just now',
+    sortOrder: maxOrder + 1,
+    messages: [
+      {
+        id: messageId,
+        senderProfileId: sender.id,
+        recipientProfileId: primaryRecipientProfileId,
+        senderName: sender.name,
+        senderEmail: sender.email,
+        senderAvatar: sender.avatarUrl,
+        senderColor: sender.accentColor,
+        recipientSummary,
+        toEmails,
+        ...(ccList.length > 0 ? { ccEmails: ccList } : {}),
+        timestamp: params.timestamp ?? 'Just now',
+        shortTime: params.shortTime ?? 'Just now (0 minutes ago)',
+        customIso: params.customIso,
+        manualTimestampOverride: params.manualTimestampOverride,
+        bodyParagraphs: safeParagraphs,
+      },
+    ],
+  };
+}
+
 export function createSentThread(
   threads: EmailThread[],
   params: {
@@ -382,13 +686,14 @@ export function createSentThread(
     manualTimestampOverride?: string;
   }
 ): EmailThread {
+  const existingIds = new Set(threads.map((t) => t.id));
   const maxOrder = threads.reduce((m, t) => Math.max(m, t.sortOrder), 100);
   const paragraphs = params.body
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
   const safeParagraphs = paragraphs.length > 0 ? paragraphs : [params.body.trim() || '(no body)'];
-  const id = `thread-sent-${Date.now()}`;
+  const id = generateUniqueId('thread-sent', existingIds);
   const toList = params.to
     .split(',')
     .map((s) => s.trim())
@@ -406,7 +711,7 @@ export function createSentThread(
     sortOrder: maxOrder + 1,
     messages: [
       {
-        id: `msg-${Date.now()}`,
+        id: generateUniqueId('msg-sent'),
         senderProfileId: params.senderProfileId,
         recipientProfileId: params.recipientProfileId,
         senderName: params.senderName,
@@ -420,10 +725,6 @@ export function createSentThread(
         customIso: params.customIso,
         manualTimestampOverride: params.manualTimestampOverride,
         bodyParagraphs: safeParagraphs,
-        isTracked: true,
-        trackingText: 'Email tracked with Mailsuite',
-        trackingStatus: 'sent',
-        trackingDetails: 'Tracking active — waiting for recipient open',
       },
     ],
   };
@@ -448,10 +749,7 @@ export function buildDualProfileMessage(params: {
   const defaultRecipient = params.profiles[otherId];
 
   const trimmedExplicit = params.explicitToEmail?.trim() ?? '';
-  const explicitTokens = trimmedExplicit
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+  const explicitTokens = normalizeRecipientTokens(trimmedExplicit);
 
   const isForward = params.mode === 'forward';
   const useDefaultRecipient =
@@ -495,13 +793,5 @@ export function buildDualProfileMessage(params: {
     customIso: params.customIso,
     manualTimestampOverride: params.manualTimestampOverride,
     bodyParagraphs: params.bodyParagraphs,
-    ...(params.isSharedThread
-      ? {}
-      : {
-          isTracked: true,
-          trackingText: 'Email tracked with Mailsuite',
-          trackingStatus: 'sent' as const,
-          trackingDetails: 'Tracking active (Demo)',
-        }),
   };
 }

@@ -11,6 +11,7 @@ import {
   archiveThreads,
   buildDualProfileMessage,
   computeFolderCounts,
+  createComposedThread,
   createSentThread,
   filterThreads,
   moveThreadsToFolder,
@@ -160,4 +161,173 @@ test('buildDualProfileMessage strictly derives sender & recipient from activePro
     assert.equal(m.recipientProfileId, expectedOther);
     assert.deepEqual(m.toEmails, [INITIAL_PROFILES[expectedOther].email]);
   }
+});
+
+test('createComposedThread always starts an independent thread visible in sender Sent and recipient Inbox', () => {
+  const sharedBefore = INITIAL_THREADS.find((t) => t.id === SHARED_THREAD_ID)!;
+  const initialSharedCount = sharedBefore.messages.length;
+
+  const firstComposed = createComposedThread(INITIAL_THREADS, {
+    to: 'john@example.com',
+    subject: 'Q1 Partnership Proposal',
+    body: 'Hi John,\n\nLet us kick off a fresh conversation here.',
+    activeProfileId: 'sunny',
+    profiles: INITIAL_PROFILES,
+    timestamp: 'Sun, Dec 6, 2026, 10:10 AM',
+    shortTime: 'Dec 6, 2026, 10:10 AM',
+    dateLabel: 'Dec 6',
+  });
+
+  const threadsWithOne = [firstComposed, ...INITIAL_THREADS];
+  const secondComposed = createComposedThread(threadsWithOne, {
+    to: 'john@example.com',
+    subject: 'Separate Follow-up Topic',
+    body: 'This must be another unique thread.',
+    activeProfileId: 'sunny',
+    profiles: INITIAL_PROFILES,
+  });
+
+  const threads = [secondComposed, ...threadsWithOne];
+
+  assert.notEqual(firstComposed.id, SHARED_THREAD_ID);
+  assert.notEqual(secondComposed.id, SHARED_THREAD_ID);
+  assert.notEqual(firstComposed.id, secondComposed.id);
+  assert.equal(
+    threads.find((t) => t.id === SHARED_THREAD_ID)?.messages.length,
+    initialSharedCount
+  );
+
+  // Sunny sees both in Sent, not in Sunny's Inbox yet
+  const sunnySent = filterThreads(threads, {
+    folder: 'sent',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'sunny',
+  });
+  assert.ok(sunnySent.some((t) => t.id === firstComposed.id));
+  assert.ok(sunnySent.some((t) => t.id === secondComposed.id));
+
+  const sunnyInbox = filterThreads(threads, {
+    folder: 'inbox',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'sunny',
+  });
+  assert.ok(!sunnyInbox.some((t) => t.id === firstComposed.id));
+
+  // John sees both in John's Inbox (unread), and neither in John's Sent yet
+  const johnInbox = filterThreads(threads, {
+    folder: 'inbox',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'john',
+  });
+  assert.ok(johnInbox.some((t) => t.id === firstComposed.id));
+  assert.ok(johnInbox.some((t) => t.id === secondComposed.id));
+
+  const johnSent = filterThreads(threads, {
+    folder: 'sent',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'john',
+  });
+  assert.ok(!johnSent.some((t) => t.id === firstComposed.id));
+
+  // Opening the thread as Sunny in Sent must NOT mark it read for John
+  const readBySunny = setThreadsReadState(
+    threads,
+    [firstComposed.id],
+    false,
+    'sunny'
+  );
+  assert.equal(computeFolderCounts(readBySunny, 'john').inboxUnread, 6);
+
+  // John opens and replies inside the first composed thread
+  const readByJohn = setThreadsReadState(
+    readBySunny,
+    [firstComposed.id],
+    false,
+    'john'
+  );
+  assert.equal(computeFolderCounts(readByJohn, 'john').inboxUnread, 5);
+
+  const johnReply = buildDualProfileMessage({
+    id: 'msg-john-reply-1',
+    activeProfileId: 'john',
+    profiles: INITIAL_PROFILES,
+    bodyParagraphs: ['Got it Sunny, replying inside this new thread!'],
+    timestamp: 'Sun, Dec 6, 2026, 10:15 AM',
+    shortTime: 'Dec 6, 2026, 10:15 AM',
+    explicitToEmail: 'sunny@example.com',
+  });
+  const afterReply = appendReplyToThread(
+    readByJohn,
+    firstComposed.id,
+    johnReply,
+    'Dec 6'
+  );
+
+  // Reply remains inside firstComposed, and now appears in Sunny's Inbox and John's Sent
+  const updatedFirst = afterReply.find((t) => t.id === firstComposed.id)!;
+  assert.equal(updatedFirst.messages.length, 2);
+  assert.equal(updatedFirst.messages[1].senderProfileId, 'john');
+
+  const sunnyInboxAfterReply = filterThreads(afterReply, {
+    folder: 'inbox',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'sunny',
+  });
+  assert.ok(sunnyInboxAfterReply.some((t) => t.id === firstComposed.id));
+
+  const johnSentAfterReply = filterThreads(afterReply, {
+    folder: 'sent',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'john',
+  });
+  assert.ok(johnSentAfterReply.some((t) => t.id === firstComposed.id));
+});
+
+test('createComposedThread to external address stays only in sender Sent', () => {
+  const externalThread = createComposedThread(INITIAL_THREADS, {
+    to: 'claire@clientfirm.co.uk',
+    subject: 'External Intro',
+    body: 'Hello Claire',
+    activeProfileId: 'sunny',
+    profiles: INITIAL_PROFILES,
+  });
+  const threads = [externalThread, ...INITIAL_THREADS];
+
+  const sunnySent = filterThreads(threads, {
+    folder: 'sent',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'sunny',
+  });
+  const johnInbox = filterThreads(threads, {
+    folder: 'inbox',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'john',
+  });
+  const johnSent = filterThreads(threads, {
+    folder: 'sent',
+    activeLabel: null,
+    inboxCategory: 'primary',
+    searchQuery: '',
+    activeProfileId: 'john',
+  });
+
+  assert.ok(sunnySent.some((t) => t.id === externalThread.id));
+  assert.ok(!johnInbox.some((t) => t.id === externalThread.id));
+  assert.ok(!johnSent.some((t) => t.id === externalThread.id));
 });

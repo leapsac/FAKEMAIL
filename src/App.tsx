@@ -39,7 +39,7 @@ import {
   archiveThreads,
   buildDualProfileMessage,
   computeFolderCounts,
-  createSentThread,
+  createComposedThread,
   filterThreads,
   moveThreadsToFolder,
   removeLabelFromThread,
@@ -252,7 +252,10 @@ export default function App() {
 
   const showToast = (msg: string) => setToastMessage(msg);
 
-  const counts = useMemo(() => computeFolderCounts(threads), [threads]);
+  const counts = useMemo(
+    () => computeFolderCounts(threads, activeProfileId),
+    [threads, activeProfileId]
+  );
 
   const visibleThreads = useMemo(
     () =>
@@ -262,8 +265,17 @@ export default function App() {
         inboxCategory,
         searchQuery,
         advancedFilters,
+        activeProfileId,
       }),
-    [threads, activeFolder, activeLabel, inboxCategory, searchQuery, advancedFilters]
+    [
+      threads,
+      activeFolder,
+      activeLabel,
+      inboxCategory,
+      searchQuery,
+      advancedFilters,
+      activeProfileId,
+    ]
   );
 
   const activeThread = useMemo(
@@ -282,7 +294,9 @@ export default function App() {
 
   const handleOpenThread = (threadId: string) => {
     setActiveThreadId(threadId);
-    setThreads((prev) => setThreadsReadState(prev, [threadId], false));
+    setThreads((prev) =>
+      setThreadsReadState(prev, [threadId], false, activeProfileId)
+    );
     setSelectedIds([]);
   };
 
@@ -326,7 +340,7 @@ export default function App() {
 
   const isParticipantEmail = (emailStr: string): boolean => {
     const norm = emailStr.trim().toLowerCase();
-    if (!norm) return true;
+    if (!norm) return false;
     return (
       norm === profiles.sunny.email.toLowerCase() ||
       norm === profiles.john.email.toLowerCase()
@@ -358,29 +372,10 @@ export default function App() {
   };
 
   const handleOpenCompose = () => {
-    if (composeDraft) {
-      setComposeDraft({
-        ...composeDraft,
-        to: isParticipantEmail(composeDraft.to)
-          ? otherProfile.email
-          : composeDraft.to,
-        isMinimized: false,
-      });
-      return;
-    }
-    if (savedDraft) {
-      setComposeDraft({
-        ...savedDraft,
-        to: isParticipantEmail(savedDraft.to)
-          ? otherProfile.email
-          : savedDraft.to,
-        isMinimized: false,
-      });
-      return;
-    }
+    setSavedDraft(null);
     setComposeDraft({
-      id: `draft-${Date.now()}`,
-      to: otherProfile.email,
+      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      to: '',
       cc: '',
       bcc: '',
       subject: '',
@@ -404,10 +399,6 @@ export default function App() {
   };
 
   const handleSendCompose = (draft: ComposeDraft) => {
-    const sender = profiles[activeProfileId];
-    const defaultRecipient =
-      profiles[activeProfileId === 'sunny' ? 'john' : 'sunny'];
-
     const formattedTs = getEffectiveMessageTimestamp(dateTimeSettings, {
       useCustom: draft.useCustomTimestamp,
       date: draft.customDate,
@@ -415,64 +406,24 @@ export default function App() {
       manualText: draft.manualTimestampText,
     });
     const manualOverride = draft.manualTimestampText?.trim() || undefined;
-    const toTokens = draft.to
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
 
-    const matchesProfile = (p: ParticipantProfile) =>
-      toTokens.includes(p.email.toLowerCase()) ||
-      toTokens.includes(p.name.toLowerCase());
-
-    const isSharedRecipient =
-      matchesProfile(defaultRecipient) || matchesProfile(sender);
-
-    const sharedExists = threads.some((t) => t.id === SHARED_THREAD_ID);
-
-    if (isSharedRecipient && sharedExists) {
-      const bodyParagraphs = draft.body
-        .split(/\n{2,}/)
-        .map((p) => p.trim())
-        .filter(Boolean);
-      const safeParagraphs =
-        bodyParagraphs.length > 0
-          ? bodyParagraphs
-          : [draft.body.trim() || draft.subject.trim() || '(no body)'];
-
-      const msg = buildDualProfileMessage({
-        id: `msg-shared-${Date.now()}`,
-        activeProfileId,
-        profiles,
-        bodyParagraphs: safeParagraphs,
-        timestamp: formattedTs.fullTimestamp,
-        shortTime: formattedTs.shortTime,
-        customIso: manualOverride ? undefined : formattedTs.isoLocal,
-        manualTimestampOverride: manualOverride,
-        isSharedThread: true,
-      });
-
-      setThreads((prev) =>
-        appendReplyToThread(prev, SHARED_THREAD_ID, msg, formattedTs.dateLabel)
-      );
-      setActiveThreadId(SHARED_THREAD_ID);
-    } else {
-      const newThread = createSentThread(threads, {
+    setThreads((prev) => {
+      const newThread = createComposedThread(prev, {
         to: draft.to,
+        cc: draft.cc,
+        bcc: draft.bcc,
         subject: draft.subject,
         body: draft.body,
-        senderProfileId: sender.id,
-        senderName: sender.name,
-        senderEmail: sender.email,
-        senderAvatar: sender.avatarUrl,
-        senderColor: sender.accentColor,
+        activeProfileId,
+        profiles,
         timestamp: formattedTs.fullTimestamp,
         shortTime: formattedTs.shortTime,
         dateLabel: formattedTs.dateLabel,
         customIso: manualOverride ? undefined : formattedTs.isoLocal,
         manualTimestampOverride: manualOverride,
       });
-      setThreads((prev) => [newThread, ...prev]);
-    }
+      return [newThread, ...prev];
+    });
 
     setComposeDraft(null);
     setSavedDraft(null);
@@ -595,7 +546,9 @@ export default function App() {
     ids = targetIdsForToolbar
   ) => {
     if (ids.length === 0) return;
-    setThreads((prev) => moveThreadsToFolder(prev, ids, folder));
+    setThreads((prev) =>
+      moveThreadsToFolder(prev, ids, folder, activeProfileId)
+    );
     if (activeThread && ids.includes(activeThread.id)) {
       setActiveThreadId(null);
     }
@@ -611,7 +564,9 @@ export default function App() {
 
   const handleMarkUnreadAction = (ids = targetIdsForToolbar) => {
     if (ids.length === 0) return;
-    setThreads((prev) => setThreadsReadState(prev, ids, true));
+    setThreads((prev) =>
+      setThreadsReadState(prev, ids, true, activeProfileId)
+    );
     if (activeThread && ids.includes(activeThread.id)) {
       setActiveThreadId(null);
     }
@@ -621,7 +576,9 @@ export default function App() {
 
   const handleMarkReadAction = (ids = targetIdsForToolbar) => {
     if (ids.length === 0) return;
-    setThreads((prev) => setThreadsReadState(prev, ids, false));
+    setThreads((prev) =>
+      setThreadsReadState(prev, ids, false, activeProfileId)
+    );
     setSelectedIds([]);
     showToast('Marked as read');
   };
@@ -804,6 +761,7 @@ export default function App() {
               threads={visibleThreads}
               labels={labels}
               profiles={profiles}
+              activeProfileId={activeProfileId}
               activeFolder={activeFolder}
               activeLabel={activeLabel}
               inboxCategory={inboxCategory}
@@ -829,7 +787,9 @@ export default function App() {
               onArchiveThread={(id) => handleArchiveAction([id])}
               onDeleteThread={(id) => handleMoveAction('trash', [id])}
               onToggleReadThread={(id, makeUnread) =>
-                setThreads((prev) => setThreadsReadState(prev, [id], makeUnread))
+                setThreads((prev) =>
+                  setThreadsReadState(prev, [id], makeUnread, activeProfileId)
+                )
               }
               onSnoozeThread={(id) => handleMoveAction('snoozed', [id])}
               onClearFilters={() => {
@@ -855,6 +815,7 @@ export default function App() {
       {/* Floating Compose Window */}
       {composeDraft && (
         <ComposeWindow
+          key={composeDraft.id}
           draft={composeDraft}
           activeProfile={activeProfile}
           isSettingsOpen={isSettingsOpen}

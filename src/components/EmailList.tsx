@@ -21,12 +21,13 @@ import {
   ParticipantProfile,
 } from '../types/mail';
 import { resolveMessageParticipants } from '../utils/dateTimeUtils';
-import { FolderCounts } from '../utils/mailLogic';
+import { FolderCounts, isThreadUnreadForProfile } from '../utils/mailLogic';
 
 interface EmailListProps {
   threads: EmailThread[];
   labels: MailLabel[];
   profiles: Record<ParticipantId, ParticipantProfile>;
+  activeProfileId: ParticipantId;
   activeFolder: FolderId;
   activeLabel: string | null;
   inboxCategory: InboxCategory;
@@ -49,6 +50,7 @@ export const EmailList: React.FC<EmailListProps> = ({
   threads,
   labels,
   profiles,
+  activeProfileId,
   activeFolder,
   activeLabel,
   inboxCategory,
@@ -192,6 +194,7 @@ export const EmailList: React.FC<EmailListProps> = ({
         ) : (
           threads.map((thread) => {
             const isSelected = selectedIds.includes(thread.id);
+            const rowIsUnread = isThreadUnreadForProfile(thread, activeProfileId);
             const lastMsg = thread.messages[thread.messages.length - 1];
             const firstMsg = thread.messages[0];
             const firstResolved = resolveMessageParticipants(firstMsg, profiles);
@@ -220,7 +223,7 @@ export const EmailList: React.FC<EmailListProps> = ({
                 className={`group relative flex items-center px-4 gap-3 cursor-pointer transition-colors ${rowHeightClass} ${
                   isSelected
                     ? 'bg-[#c2dbff]/45'
-                    : thread.isUnread
+                    : rowIsUnread
                     ? 'bg-white hover:shadow-[inset_1px_0_0_#dadce0,inset_-1px_0_0_#dadce0,0_1px_2px_0_rgba(60,64,67,0.3)] hover:z-10'
                     : 'bg-[#f2f6fc] hover:shadow-[inset_1px_0_0_#dadce0,inset_-1px_0_0_#dadce0,0_1px_2px_0_rgba(60,64,67,0.3)] hover:z-10'
                 }`}
@@ -272,7 +275,7 @@ export const EmailList: React.FC<EmailListProps> = ({
                   {/* Sender Column */}
                   <span
                     className={`w-[190px] shrink-0 truncate text-[14px] ${
-                      thread.isUnread
+                      rowIsUnread
                         ? 'font-bold text-[#1f1f1f]'
                         : 'font-normal text-[#444746]'
                     }`}
@@ -306,7 +309,7 @@ export const EmailList: React.FC<EmailListProps> = ({
                     <div className="flex-1 min-w-0 truncate">
                       <span
                         className={
-                          thread.isUnread
+                          rowIsUnread
                             ? 'font-bold text-[#1f1f1f]'
                             : 'font-normal text-[#1f1f1f]'
                         }
@@ -331,7 +334,7 @@ export const EmailList: React.FC<EmailListProps> = ({
                 {/* Date (hidden on hover when actions appear) */}
                 <span
                   className={`w-[84px] text-right text-[12px] tabular-nums whitespace-nowrap truncate shrink-0 group-hover:hidden ${
-                    thread.isUnread
+                    rowIsUnread
                       ? 'font-bold text-[#1f1f1f]'
                       : 'font-normal text-[#5e5e5e]'
                   }`}
@@ -368,18 +371,18 @@ export const EmailList: React.FC<EmailListProps> = ({
                   <button
                     type="button"
                     aria-label={
-                      thread.isUnread
+                      rowIsUnread
                         ? `Mark ${thread.subject} as read`
                         : `Mark ${thread.subject} as unread`
                     }
-                    title={thread.isUnread ? 'Mark as read' : 'Mark as unread'}
+                    title={rowIsUnread ? 'Mark as read' : 'Mark as unread'}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onToggleReadThread(thread.id, !thread.isUnread);
+                      onToggleReadThread(thread.id, !rowIsUnread);
                     }}
                     className="w-8 h-8 rounded-full flex items-center justify-center text-[#444746] hover:bg-black/[0.08]"
                   >
-                    {thread.isUnread ? (
+                    {rowIsUnread ? (
                       <MailOpen className="w-[16px] h-[16px]" strokeWidth={1.75} />
                     ) : (
                       <Mail className="w-[16px] h-[16px]" strokeWidth={1.75} />
